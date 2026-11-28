@@ -1,0 +1,20 @@
+{
+  "users": [
+    {
+      "uid": "email_greatgoodluckp@gmail.com",
+      "name": "Great good luck Pius",
+      "email": "greatgoodluckp@gmail.com",
+      "handle": "@greatgoodluckpiu",
+      "initials": "GP",
+      "age": 18,
+      "month": "April",
+      "day": "1",
+      "year": "2008",
+      "bio": "Member of Vezlivo • Create • Share • Connect",
+      "updatedAt": "2026-11-21T21:07:50.546Z",
+      "status": "active",
+      "updated_at": "2026-11-21T21:07:50.962Z",
+      "created_at": "2026-11-21T21:07:50.979Z"
+    }
+  ]
+}
