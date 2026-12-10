@@ -1,24 +1,20 @@
 // Vezlivo Database - Users, posts, comments and relationships
-import fs from 'fs';
+import crypto from 'crypto';
 import path from 'path';
+import { createSafeStore } from './safeStore.js';
 
 const DB_FILE = path.resolve('velox_db.json');
 
-function loadDatabase() {
-  if (!fs.existsSync(DB_FILE)) {
-    const initial = {
-      users: [],
-      posts: [],
-      comments: [],
-      relationships: [],
-    };
-    fs.writeFileSync(DB_FILE, JSON.stringify(initial, null, 2));
-  }
-  return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-}
+const dbStore = createSafeStore(DB_FILE, {
+  users: [],
+  posts: [],
+  comments: [],
+  relationships: [],
+});
 
-function saveDatabase(data) {
-  fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2));
+function createId(prefix) {
+  const rand = crypto.randomBytes(3).toString('hex');
+  return `${prefix}_${Date.now()}_${rand}`;
 }
 
 function jsonResponse(payload, status = 200) {
@@ -30,7 +26,7 @@ function jsonResponse(payload, status = 200) {
 
 export async function handleDatabase(request) {
   const url = new URL(request.url);
-  const db = loadDatabase();
+  const db = dbStore.getState();
 
   if (url.pathname === '/database/health') {
     return jsonResponse({
@@ -47,15 +43,19 @@ export async function handleDatabase(request) {
     }
     if (request.method === 'POST') {
       const body = await request.json();
-      const post = {
-        id: body.id || `post_${Date.now()}`,
-        authorId: body.authorId || null,
-        content: body.content || '',
-        mediaUrl: body.mediaUrl || null,
-        createdAt: new Date().toISOString(),
-      };
-      db.posts.push(post);
-      saveDatabase(db);
+      const { result: post, flush } = dbStore.mutate((state) => {
+        if (!Array.isArray(state.posts)) state.posts = [];
+        const created = {
+          id: body.id || createId('post'),
+          authorId: body.authorId || null,
+          content: body.content || '',
+          mediaUrl: body.mediaUrl || null,
+          createdAt: new Date().toISOString(),
+        };
+        state.posts.push(created);
+        return created;
+      });
+      await flush();
       return jsonResponse({ success: true, post }, 201);
     }
   }
@@ -64,22 +64,28 @@ export async function handleDatabase(request) {
   if (url.pathname === '/database/comments') {
     if (request.method === 'GET') {
       const postId = url.searchParams.get('postId');
-      const comments = postId
-        ? db.comments.filter((c) => c.postId === postId)
-        : db.comments;
+      const comments = Array.isArray(db.comments)
+        ? postId
+          ? db.comments.filter((c) => c.postId === postId)
+          : db.comments
+        : [];
       return jsonResponse({ success: true, comments });
     }
     if (request.method === 'POST') {
       const body = await request.json();
-      const comment = {
-        id: body.id || `comment_${Date.now()}`,
-        postId: body.postId,
-        authorId: body.authorId || null,
-        text: body.text || '',
-        createdAt: new Date().toISOString(),
-      };
-      db.comments.push(comment);
-      saveDatabase(db);
+      const { result: comment, flush } = dbStore.mutate((state) => {
+        if (!Array.isArray(state.comments)) state.comments = [];
+        const created = {
+          id: body.id || createId('comment'),
+          postId: body.postId,
+          authorId: body.authorId || null,
+          text: body.text || '',
+          createdAt: new Date().toISOString(),
+        };
+        state.comments.push(created);
+        return created;
+      });
+      await flush();
       return jsonResponse({ success: true, comment }, 201);
     }
   }
@@ -87,7 +93,10 @@ export async function handleDatabase(request) {
   // Relationships: follow / unfollow / list
   if (url.pathname === '/database/relationships') {
     if (request.method === 'GET') {
-      return jsonResponse({ success: true, relationships: db.relationships });
+      return jsonResponse({
+        success: true,
+        relationships: Array.isArray(db.relationships) ? db.relationships : [],
+      });
     }
     if (request.method === 'POST') {
       const body = await request.json();
@@ -98,17 +107,20 @@ export async function handleDatabase(request) {
           400
         );
       }
-      db.relationships = db.relationships.filter(
-        (r) => !(r.followerId === followerId && r.followingId === followingId)
-      );
-      if (action === 'follow') {
-        db.relationships.push({
-          followerId,
-          followingId,
-          createdAt: new Date().toISOString(),
-        });
-      }
-      saveDatabase(db);
+      const { flush } = dbStore.mutate((state) => {
+        if (!Array.isArray(state.relationships)) state.relationships = [];
+        state.relationships = state.relationships.filter(
+          (r) => !(r.followerId === followerId && r.followingId === followingId)
+        );
+        if (action === 'follow') {
+          state.relationships.push({
+            followerId,
+            followingId,
+            createdAt: new Date().toISOString(),
+          });
+        }
+      });
+      await flush();
       return jsonResponse({ success: true, action, followerId, followingId });
     }
   }

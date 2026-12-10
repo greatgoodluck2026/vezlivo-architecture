@@ -1,23 +1,14 @@
 // Vezlivo Storage - Photos, files and original media
 import fs from 'fs';
 import path from 'path';
+import { createSafeStore } from './safeStore.js';
 
 const MEDIA_DIR = path.resolve('velox_media');
 const META_FILE = path.resolve('velox_storage_meta.json');
 
-function ensureStorage() {
-  if (!fs.existsSync(MEDIA_DIR)) {
-    fs.mkdirSync(MEDIA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(META_FILE)) {
-    fs.writeFileSync(META_FILE, JSON.stringify({ files: [] }, null, 2));
-  }
-  return JSON.parse(fs.readFileSync(META_FILE, 'utf8'));
-}
+fs.mkdirSync(MEDIA_DIR, { recursive: true });
 
-function saveMeta(data) {
-  fs.writeFileSync(META_FILE, JSON.stringify(data, null, 2));
-}
+const metaStore = createSafeStore(META_FILE, { files: [] });
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -28,7 +19,7 @@ function jsonResponse(payload, status = 200) {
 
 export async function handleStorage(request) {
   const url = new URL(request.url);
-  const meta = ensureStorage();
+  const meta = metaStore.getState();
 
   if (url.pathname === '/storage/health') {
     return jsonResponse({
@@ -58,20 +49,24 @@ export async function handleStorage(request) {
       ? Buffer.from(base64Data, 'base64')
       : Buffer.from('');
 
-    fs.writeFileSync(filePath, buffer);
+    await fs.promises.writeFile(filePath, buffer);
 
-    const record = {
-      id: `file_${Date.now()}`,
-      originalName: filename,
-      storedName: safeName,
-      mimeType,
-      ownerId,
-      sizeBytes: buffer.length,
-      createdAt: new Date().toISOString(),
-    };
+    const { result: record, flush } = metaStore.mutate((state) => {
+      if (!Array.isArray(state.files)) state.files = [];
+      const created = {
+        id: `file_${Date.now()}`,
+        originalName: filename,
+        storedName: safeName,
+        mimeType,
+        ownerId,
+        sizeBytes: buffer.length,
+        createdAt: new Date().toISOString(),
+      };
+      state.files.push(created);
+      return created;
+    });
 
-    meta.files.push(record);
-    saveMeta(meta);
+    await flush();
 
     return jsonResponse({ success: true, file: record }, 201);
   }
